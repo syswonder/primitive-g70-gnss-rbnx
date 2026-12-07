@@ -2,7 +2,7 @@ import math
 import sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).parents[1]/'vendor'))
-from g70_bridge.protocol import rmc,gst,MeasurementCache
+from g70_bridge.protocol import gga,rmc,gst,MeasurementCache
 import pytest
 
 
@@ -10,6 +10,13 @@ def nmea(body):
     checksum=0
     for byte in body.encode():checksum^=byte
     return f'${body}*{checksum:02X}'
+
+
+def test_gga_distinguishes_pps_and_unreported_satellites():
+    pps = gga(nmea('GNGGA,120000,3000,N,12000,E,3,08,1.2,10,M,2,M,,'))
+    assert pps['state'] == 'PPS' and pps['valid'] and pps['satellites'] == 8
+    no_fix = gga(nmea('GNGGA,120000,,,,,0,,,,,,,,'))
+    assert no_fix['state'] == 'NO_FIX' and no_fix['satellites'] is None
 
 
 def test_receiver_velocity_units_axes_and_unknown_accuracy():

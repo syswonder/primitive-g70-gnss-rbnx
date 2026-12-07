@@ -13,6 +13,7 @@ elif [[ -z "${AMENT_PREFIX_PATH:-}" ]]; then
     echo "Source a ROS 2 environment or set ROS_SETUP to its setup.bash" >&2
     exit 1
 fi
+source "$PKG/rbnx-build/codegen/ros2_idl/install/setup.bash"
 set -u
 export PYTHONPATH="$(rbnx path robonix-api):$PKG:${PYTHONPATH:-}"
 exec "${G70_PYTHON:-/usr/bin/python3}" -u -m g70_gnss.atlas_bridge

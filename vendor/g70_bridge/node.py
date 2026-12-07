@@ -5,11 +5,13 @@ import yaml,serial
 import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import NavSatFix,NavSatStatus
-from std_msgs.msg import String,Bool
+from std_msgs.msg import String,Bool,Header
+from gnss.msg import GnssStatus
 from .protocol import gga,checked_nmea,MeasurementCache
 from geometry_msgs.msg import TwistStamped
 from .ntrip import NtripWorker
 from .ubx import PvtDecoder
+from .status import populate_status
 
 def load_config(path):
     path=Path(path).resolve();cfg=yaml.safe_load(path.read_text())
@@ -49,12 +51,14 @@ class G70(Node):
         self.dev=None;self.lock=threading.Lock();self.buffer=bytearray()
         self.last=None;self.last_time=None;self.latest_gga=None;self.utc=None;self.last_measurement=None
         self.measurements=MeasurementCache();self.fix_stamp=None
+        self.last_published_fix = self.last_published_velocity_at = None
         self.ubx=PvtDecoder();self.pvt=None;self.pvt_at=None
         self.ubx_mode=self.cfg.get("receiver_protocol","nmea")=="ubx_nav_pvt"
         self.velocity_pub=self.create_publisher(TwistStamped,'/gps/velocity',10)
         self.bad_nmea=0;self.serial_state='DISCONNECTED';self.serial_error='';self.next_open=0.
         self.fix_pub=self.create_publisher(NavSatFix,'/gps/fix',10)
         self.rtk_pub=self.create_publisher(String,'/gps/rtk_status',10)
+        self.gnss_status_pub=self.create_publisher(GnssStatus,'/gps/gnss_status',10)
         self.fixed_pub=self.create_publisher(Bool,'/gps/rtk_fixed',10)
         self.raw_pub=self.create_publisher(String,'/gps/nmea',10)
         self.worker=NtripWorker(self.cfg['ntrip'],password,self.fresh_gga,self.write_rtcm)
@@ -128,33 +132,58 @@ class G70(Node):
                     msg.header.stamp=self.measurements.velocity_stamp;msg.header.frame_id='gnss_enu'
                     msg.twist.linear.x=v['east_mps'];msg.twist.linear.y=v['north_mps']
                     self.velocity_pub.publish(msg)
+                    self.last_published_velocity_at = self.measurements.velocity_at
                 if parsed is None:
                     if kind=='sigma' and self.last and self.fix_stamp is not None:
-                        self.publish_fix(self.last)
+                        self.publish_fix(self.last, covariance_only=True)
                     continue
                 with self.lock:
                     now=time.monotonic()
-                    if parsed['utc_time']!=self.utc:
+                    new_epoch = parsed['utc_time'] != self.utc
+                    if new_epoch:
                         self.last_measurement=now
                         if not self.ubx_mode:self.fix_stamp=self.get_clock().now().to_msg()
                     self.utc=parsed['utc_time'];self.last_time=now;self.last=parsed
                     self.latest_gga=line+b'\r\n'
-                if not self.ubx_mode:self.publish_fix(parsed)
+                if not self.ubx_mode and new_epoch:
+                    self.publish_fix(parsed)
             if len(self.buffer)>8192:self.buffer.clear()
         except (OSError,serial.SerialException) as e:self.disconnect(e)
     def publish_pvt(self,sample):
-        from std_msgs.msg import Header
-        self.pvt=sample;self.pvt_at=time.monotonic();self.fix_stamp=self.get_clock().now().to_msg()
+        received_at = time.monotonic()
+        stamp = self.get_clock().now().to_msg()
+        self.pvt, self.pvt_at, self.fix_stamp = sample, received_at, stamp
         sigma={'longitude_sigma_m':sample['hacc_m'],'latitude_sigma_m':sample['hacc_m'],'altitude_sigma_m':sample['vacc_m']}
-        self.fix_pub.publish(fix_message(sample,Header(stamp=self.fix_stamp,frame_id=self.frame),sigma))
-        velocity=TwistStamped();velocity.header.stamp=self.fix_stamp;velocity.header.frame_id='gnss_enu'
+        self.publish_position(sample, stamp, sigma, received_at)
+        if not sample["valid"]:
+            return
+        velocity=TwistStamped();velocity.header.stamp=stamp;velocity.header.frame_id='gnss_enu'
         velocity.twist.linear.x=sample['east_mps'];velocity.twist.linear.y=sample['north_mps']
         self.velocity_pub.publish(velocity)
+        self.last_published_velocity_at = received_at
 
-    def publish_fix(self,data):
-        from std_msgs.msg import Header
-        sigma=self.measurements.position_sigma(data['utc_time'],time.monotonic(),self.stale) if data else None
-        self.fix_pub.publish(fix_message(data,Header(stamp=self.fix_stamp if data and self.fix_stamp is not None else self.get_clock().now().to_msg(),frame_id=self.frame),sigma))
+    def publish_position(self, data, stamp, sigma, received_at):
+        message = fix_message(data, Header(stamp=stamp, frame_id=self.frame), sigma)
+        self.fix_pub.publish(message)
+        self.last_published_fix = (
+            stamp, received_at,
+            message.position_covariance_type != NavSatFix.COVARIANCE_TYPE_UNKNOWN,
+        )
+
+    def publish_fix(self, data, *, covariance_only=False):
+        now = time.monotonic()
+        if data is None:
+            self.publish_position(None, self.get_clock().now().to_msg(), None, now)
+            return
+        with self.lock:
+            stamp, measured_at = self.fix_stamp, self.last_measurement
+        if stamp is None or measured_at is None:
+            return
+        sigma = self.measurements.position_sigma(data["utc_time"], now, self.stale) if data["valid"] else None
+        if covariance_only and (sigma is None or now - measured_at >= self.stale):
+            return
+        self.publish_position(data, stamp, sigma, measured_at)
+
     def publish_status(self):
         now=time.monotonic()
         with self.lock:
@@ -172,9 +201,9 @@ class G70(Node):
             fix_stamp_s=self.fix_stamp.sec+self.fix_stamp.nanosec/1e9 if self.fix_stamp is not None else None,
             fix_age_s=age,measurement_age_s=measurement_age,serial_state=self.serial_state,
             serial_error=self.serial_error,bad_nmea=self.bad_nmea,ntrip=correction,
-            velocity=self.measurements.velocity_status(now,self.stale),position_covariance_source='NMEA_GST' if data and self.measurements.position_sigma(data['utc_time'],now,self.stale) else 'UNKNOWN')
+            velocity=self.measurements.velocity_status(now,self.stale),position_covariance_source='NMEA_GST' if data and data['valid'] and self.measurements.position_sigma(data['utc_time'],now,self.stale) else 'UNKNOWN')
         if data:
-            result.update(satellites=data['satellites'],hdop=data['hdop'],
+            result.update(satellites=data['satellites'] if data['satellites'] is not None else 0,hdop=data['hdop'],
                 differential_age_s=data['differential_age_s'],utc_time=data['utc_time'])
         if self.ubx_mode:
             age=None if self.pvt_at is None else now-self.pvt_at
@@ -182,19 +211,39 @@ class G70(Node):
             pvt=self.pvt
             quality=pvt['quality'] if pvt else 0
             stamp=None if self.fix_stamp is None else self.fix_stamp.sec+self.fix_stamp.nanosec/1e9
+            valid_velocity = bool(pvt and pvt["valid"])
             result.update(state=pvt['state'] if fresh and pvt else 'STALE' if pvt else 'NO_DATA',
                 receiver_quality=quality,rtk_fixed=bool(fresh and quality==4),fix_age_s=age,
                 measurement_age_s=age,fix_stamp_s=stamp,
                 measurement_id=pvt['tow_ms'] if pvt else None,epoch_source='UBX_iTOW_ms',
                 position_covariance_source='UBX_NAV_PVT',
-                velocity={'fresh':fresh,'age_s':age,'stamp_s':stamp,'source':'UBX_NAV_PVT',
-                    'reference_frame':'ENU','measurement_id':pvt['tow_ms'] if pvt else None,
-                    'accuracy_mps':pvt['speed_accuracy_mps'] if pvt else None,'accuracy_source':'UBX_NAV_PVT',
+                velocity={'fresh':fresh and valid_velocity,'age_s':age if valid_velocity else None,
+                    'stamp_s':stamp if valid_velocity else None,'source':'UBX_NAV_PVT',
+                    'reference_frame':'ENU','measurement_id':pvt['tow_ms'] if valid_velocity else None,
+                    'accuracy_mps':pvt['speed_accuracy_mps'] if valid_velocity else None,'accuracy_source':'UBX_NAV_PVT',
                     'covariance_known':False})
             fixed=result['rtk_fixed']
         self.fixed_pub.publish(Bool(data=fixed))
         self.rtk_pub.publish(String(data=json.dumps(result,allow_nan=False)))
-        if not fresh:self.publish_fix(None)
+        if not fresh:
+            self.publish_fix(None)
+        differential = (bool(self.pvt and self.pvt["valid"] and self.pvt["differential"])
+                        if self.ubx_mode else bool(data and data["quality"] in (2,4,5)))
+        standard_status = {
+            **result,
+            "receiver_quality": data["quality"] if data else None,
+            "satellites": data["satellites"] if data else None,
+            "differential_age_s": result.get("differential_age_s") if differential else None,
+        }
+        if not self.ubx_mode and fresh and data and not data["valid"] and data["quality"] in (1, 2, 3, 4, 5):
+            standard_status["state"] = "NO_FIX"
+        if self.ubx_mode and differential and standard_status["state"] == "SINGLE":
+            standard_status["state"] = "DGPS"
+        self.gnss_status_pub.publish(populate_status(
+            GnssStatus(), standard_status, self.get_clock().now().to_msg(),
+            self.frame, now=time.monotonic(), last_fix=self.last_published_fix,
+            velocity_at=self.last_published_velocity_at,
+        ))
         if now-self.last_print>=2:
             self.get_logger().info(json.dumps(result,allow_nan=False));self.last_print=now
     def close(self):

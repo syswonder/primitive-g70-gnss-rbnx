@@ -1,7 +1,7 @@
 """Minimal checked NMEA GGA and RTCM3 framing. No device configuration writes."""
 import math
 
-QUALITY={0:'NO_FIX',1:'SINGLE',2:'DGPS',4:'RTK_FIXED',5:'RTK_FLOAT',6:'DEAD_RECKONING',7:'MANUAL',8:'SIMULATION'}
+QUALITY={0:'NO_FIX',1:'SINGLE',2:'DGPS',3:'PPS',4:'RTK_FIXED',5:'RTK_FLOAT',6:'DEAD_RECKONING',7:'MANUAL',8:'SIMULATION'}
 
 def checked_nmea(line):
     text=line.decode('ascii') if isinstance(line,bytes) else line
@@ -25,7 +25,7 @@ def gga(line):
     f=checked_nmea(line)
     if len(f[0])!=5 or f[0][-3:]!='GGA':return None
     if len(f)<15:raise ValueError('Short GGA')
-    quality=int(f[6]);valid=quality in (1,2,4,5)
+    quality=int(f[6]);valid=quality in (1,2,3,4,5)
     if valid:
         utc=f[1]
         if len(utc)<6 or not utc[:6].isdigit() or not 0<=int(utc[:2])<24 or not 0<=int(utc[2:4])<60 or not 0<=float(utc[4:])<61:
@@ -44,7 +44,7 @@ def gga(line):
     return dict(quality=quality,state=QUALITY.get(quality,'UNKNOWN_QUALITY'),valid=bool(valid),
         latitude=lat,longitude=lon,altitude_msl=alt,geoid_separation=geoid,
         altitude_ellipsoid=(alt+geoid if alt is not None and geoid is not None else math.nan),
-        satellites=int(f[7] or 0),hdop=number(f[8]),differential_age_s=number(f[13]),
+        satellites=int(f[7]) if f[7] else None,hdop=number(f[8]),differential_age_s=number(f[13]),
         station_id=f[14],utc_time=f[1])
 
 def crc24q(data):

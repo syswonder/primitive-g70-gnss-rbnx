@@ -15,7 +15,7 @@ gnss = Primitive(
     namespace="robonix/primitive/gnss",
 )
 timeout_s = 10.0
-declared = False
+declared = set()
 config = {}
 driver = Driver(Path(__file__).resolve().parents[1])
 
@@ -41,7 +41,6 @@ def init(cfg: dict):
 
 @gnss.on_activate
 def activate():
-    global declared
     import rclpy
     from rclpy.context import Context
     from rclpy.executors import SingleThreadedExecutor
@@ -49,6 +48,7 @@ def activate():
     from sensor_msgs.msg import NavSatFix
     from geometry_msgs.msg import TwistStamped
     from std_msgs.msg import String
+    from gnss.msg import GnssStatus
 
     # A private context avoids interfering with the provider's ROS runtime.
     context = Context()
@@ -78,16 +78,21 @@ def activate():
         node.create_subscription(NavSatFix, "/gps/fix",
                                  lambda msg: seen.add("/gps/fix"), qos_profile_sensor_data)
         node.create_subscription(String, "/gps/rtk_status", on_status, qos_profile_sensor_data)
+        node.create_subscription(GnssStatus, "/gps/gnss_status",
+                                 lambda msg: seen.add("/gps/gnss_status"), qos_profile_sensor_data)
         if config.get("manage_driver", True) and driver.process is None:
             discovery_deadline = time.monotonic() + 1.0
             while time.monotonic() < discovery_deadline:
                 executor.spin_once(timeout_sec=0.1)
-            if node.count_publishers("/gps/fix") or node.count_publishers("/gps/rtk_status"):
+            if any(node.count_publishers(topic) for topic in
+                   ("/gps/fix", "/gps/rtk_status", "/gps/gnss_status")):
                 return Err("An external GNSS publisher already exists; stop it before using manage_driver=true")
             driver.start(config)
         node.create_subscription(TwistStamped, '/gps/velocity',
             lambda msg: seen.add('/gps/velocity') if msg.header.frame_id=='gnss_enu' and all(math.isfinite(v) for v in (msg.twist.linear.x,msg.twist.linear.y)) else None, qos_profile_sensor_data)
-        required={'/gps/fix','/gps/rtk_status'} | ({'/gps/velocity'} if config.get('require_velocity',False) else set())
+        required = {"/gps/fix", "/gps/rtk_status", "/gps/gnss_status"}
+        if config.get("require_velocity", False):
+            required.add("/gps/velocity")
         deadline = time.monotonic() + timeout_s
         while not required.issubset(seen) and time.monotonic() < deadline:
             if driver.process is not None and driver.process.poll() is not None:
@@ -95,14 +100,19 @@ def activate():
             executor.spin_once(timeout_sec=min(0.1, max(0, deadline - time.monotonic())))
         if not required.issubset(seen):
             missing = sorted(required - seen)
-            return Err(f"No correctly typed GNSS sample / RTK JSON on {missing}; "
+            return Err(f"No correctly typed GNSS sample on {missing}; "
                        "start the external G70 driver and check ROS_DOMAIN_ID / RMW")
-        if not declared:
-            gnss.declare_ros2_topic("robonix/primitive/gnss/fix", "/gps/fix", qos="reliable")
-            gnss.declare_ros2_topic("robonix/primitive/gnss/rtk_status", "/gps/rtk_status", qos="reliable")
-            if "/gps/velocity" in seen:
-                gnss.declare_ros2_topic("robonix/primitive/gnss/velocity", "/gps/velocity", qos="reliable")
-            declared = True
+        if config.get("manage_driver", True) or any(
+            endpoint.topic_type == "geometry_msgs/msg/TwistStamped"
+            for endpoint in node.get_publishers_info_by_topic("/gps/velocity")
+        ):
+            # The velocity stream may be silent until a valid solution exists.
+            seen.add("/gps/velocity")
+        for leaf, topic in (("fix", "/gps/fix"), ("rtk_status", "/gps/gnss_status"),
+                            ("rtk_status_json", "/gps/rtk_status"), ("velocity", "/gps/velocity")):
+            if topic in seen and leaf not in declared:
+                gnss.declare_ros2_topic("robonix/primitive/gnss/" + leaf, topic, qos="reliable")
+                declared.add(leaf)
         ready = True
     finally:
         if executor is not None:
