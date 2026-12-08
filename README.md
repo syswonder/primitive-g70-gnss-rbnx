@@ -2,7 +2,7 @@
 
 可独立启动 G70 硬件及可选 NTRIP 差分的 Robonix 原语。包内携带 G70 串口/NMEA/RTCM
 驱动，不依赖 ranger 原 GNSS 工程目录，也不依赖特定本体的 Soma/URDF 申报。
-位置、标准状态和地速话题分别为 `/gps/fix`、`/gps/gnss_status` 和 `/gps/velocity`。接收机专用 JSON 仍在 `/gps/rtk_status`。见 [CONTRACTS.md](CONTRACTS.md)。
+位置、标准状态和地速话题分别为 `/gps/fix`、`/gps/gnss_status` 和 `/gps/velocity`。见 [CONTRACTS.md](CONTRACTS.md)。
 
 ## 环境与构建
 

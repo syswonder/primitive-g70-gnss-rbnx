@@ -12,8 +12,5 @@ capabilities:
     transport: ros2
   - name: robonix/primitive/gnss/rtk_status
     transport: ros2
-  - name: robonix/primitive/gnss/rtk_status_json
-    transport: ros2
-    path: capabilities/rtk_status_json.v1.toml
   - name: robonix/primitive/gnss/velocity
     transport: ros2
