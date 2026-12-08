@@ -31,7 +31,7 @@ def test_replayed_measurement_is_not_fresh():
     assert cache.feed(line,10.,'stamp')=='velocity'
     assert cache.feed(line,11.,'new_stamp') is None
     assert cache.velocity_stamp=='stamp'
-    assert cache.velocity_status(11.1,1.)['fresh'] is False
+    assert cache.velocity_at == 10.
 
 
 def test_gst_is_same_epoch_and_never_hdop_derived():

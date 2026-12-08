@@ -151,9 +151,3 @@ class MeasurementCache:
                 and self.sigma['epoch_s']==utc_seconds(utc)):
             return self.sigma
         return None
-    def velocity_status(self,now,timeout):
-        age=None if self.velocity_at is None else now-self.velocity_at
-        return {'fresh':age is not None and 0<=age<timeout,'age_s':age,
-                'utc_time':self.velocity['utc_time'] if self.velocity else None,
-                'source':'NMEA_RMC','reference_frame':'ENU','covariance_known':False,
-                'stamp_s':self.velocity_stamp.sec+self.velocity_stamp.nanosec/1e9 if hasattr(self.velocity_stamp,'sec') else None}
