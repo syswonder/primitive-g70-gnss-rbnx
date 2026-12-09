@@ -57,7 +57,7 @@ def activate():
 
     def on_status(msg):
         if not config.get("manage_driver", True) or msg.link_state == GnssStatus.LINK_UP:
-            seen.add("/gps/gnss_status")
+            seen.add("/gps/rtk_status")
 
     try:
         rclpy.init(context=context)
@@ -66,18 +66,18 @@ def activate():
         executor.add_node(node)
         node.create_subscription(NavSatFix, "/gps/fix",
                                  lambda msg: seen.add("/gps/fix"), qos_profile_sensor_data)
-        node.create_subscription(GnssStatus, "/gps/gnss_status", on_status, qos_profile_sensor_data)
+        node.create_subscription(GnssStatus, "/gps/rtk_status", on_status, qos_profile_sensor_data)
         if config.get("manage_driver", True) and driver.process is None:
             discovery_deadline = time.monotonic() + 1.0
             while time.monotonic() < discovery_deadline:
                 executor.spin_once(timeout_sec=0.1)
             if any(node.count_publishers(topic) for topic in
-                   ("/gps/fix", "/gps/gnss_status", "/gps/velocity")):
+                   ("/gps/fix", "/gps/rtk_status", "/gps/velocity")):
                 return Err("An external GNSS publisher already exists; stop it before using manage_driver=true")
             driver.start(config)
         node.create_subscription(TwistStamped, '/gps/velocity',
             lambda msg: seen.add('/gps/velocity') if msg.header.frame_id=='gnss_enu' and all(math.isfinite(v) for v in (msg.twist.linear.x,msg.twist.linear.y)) else None, qos_profile_sensor_data)
-        required = {"/gps/fix", "/gps/gnss_status"}
+        required = {"/gps/fix", "/gps/rtk_status"}
         if config.get("require_velocity", False):
             required.add("/gps/velocity")
         deadline = time.monotonic() + timeout_s
@@ -95,7 +95,7 @@ def activate():
         ):
             # The velocity stream may be silent until a valid solution exists.
             seen.add("/gps/velocity")
-        for leaf, topic in (("fix", "/gps/fix"), ("rtk_status", "/gps/gnss_status"),
+        for leaf, topic in (("fix", "/gps/fix"), ("rtk_status", "/gps/rtk_status"),
                             ("velocity", "/gps/velocity")):
             if topic in seen and leaf not in declared:
                 gnss.declare_ros2_topic("robonix/primitive/gnss/" + leaf, topic, qos="reliable")

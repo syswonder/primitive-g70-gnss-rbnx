@@ -6,7 +6,7 @@
 | 约定 | mode / transport | 类型 | 固定端点 |
 | --- | --- | --- | --- |
 | `robonix/primitive/gnss/fix` | topic_out / ros2 | sensor_msgs/msg/NavSatFix | /gps/fix |
-| `robonix/primitive/gnss/rtk_status` | topic_out / ros2 | gnss/msg/GnssStatus | /gps/gnss_status |
+| `robonix/primitive/gnss/rtk_status` | topic_out / ros2 | gnss/msg/GnssStatus | /gps/rtk_status |
 | `robonix/primitive/gnss/velocity` | topic_out / ros2 | geometry_msgs/msg/TwistStamped | /gps/velocity |
 
 ## fix

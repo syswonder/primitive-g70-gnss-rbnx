@@ -59,7 +59,7 @@ class G70(Node):
         self.velocity_pub=self.create_publisher(TwistStamped,'/gps/velocity',10)
         self.bad_nmea=0;self.serial_state='DISCONNECTED';self.serial_error='';self.next_open=0.
         self.fix_pub=self.create_publisher(NavSatFix,'/gps/fix',10)
-        self.gnss_status_pub=self.create_publisher(GnssStatus,'/gps/gnss_status',10)
+        self.gnss_status_pub=self.create_publisher(GnssStatus,'/gps/rtk_status',10)
         self.worker=NtripWorker(self.cfg['ntrip'],password,self.fresh_gga,self.write_rtcm)
         self.worker.start()
         self.timer=self.create_timer(.02,self.read_serial)
