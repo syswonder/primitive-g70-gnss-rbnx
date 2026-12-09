@@ -74,7 +74,9 @@ def populate_status(message, telemetry, stamp, antenna_frame, *, now, last_fix, 
     if correction["state"] in ("CONNECTED", "STREAMING"):
         message.correction_state = message.CORRECTION_UP
     elif correction["state"] == "PASSWORD_NOT_CONFIGURED":
-        message.correction_state = message.CORRECTION_DISABLED
+        # Configuration is missing, not an intentional disable: consumers must
+        # see a failed correction input so the fault is actionable.
+        message.correction_state = message.CORRECTION_DOWN
     else:
         message.correction_state = message.CORRECTION_DOWN
     age = correction.get("rtcm_age_s")

@@ -69,7 +69,7 @@ def test_standard_no_data_and_stale_no_fix_use_unknown_values():
     assert message.satellites == message.SATELLITES_UNKNOWN
     assert math.isnan(message.fix_age_s) and math.isnan(message.velocity_age_s)
     assert message.link_state == message.LINK_DOWN
-    assert message.correction_state == message.CORRECTION_DISABLED
+    assert message.correction_state == message.CORRECTION_DOWN
     message = populate_status(
         status_message(), {**data, "state": "STALE", "measurement_age_s": 8.},
         "publication", "gnss_link", now=11., last_fix=FixSample("no-fix sample", 11., False, None),
